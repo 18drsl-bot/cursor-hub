@@ -553,6 +553,7 @@ local state = {
     shadow       = 0,     -- drop shadow strength 0..1
     rainbow      = 0,     -- rainbow color cycle speed (0 = off)
     clickFx      = false, -- shrink + ripple when you click
+    corner       = 0,     -- corner roundness 0..0.5 (works on images too)
 }
 NeonCursors.state = state
 state.current = CURSORS[1]   -- start with White Dot so it shows as soon as the menu opens
@@ -624,6 +625,31 @@ local function fadeAll(root, t)
     end
 end
 
+-- Round the corners of every square part of a cursor (images included).
+-- Parts that are already circles keep their own rounding.
+local function applyCorner(root)
+    local r = state.corner
+    if r <= 0 then return end
+    for _, d in ipairs(root:GetDescendants()) do
+        if d:IsA("ImageLabel") then
+            d.ScaleType = Enum.ScaleType.Crop   -- fill the box so the rounded edge shows
+            local c = d:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+            c.CornerRadius = UDim.new(r, 0)
+            c.Parent = d
+        elseif d:IsA("Frame") and d.BackgroundTransparency < 1 or (d:IsA("Frame") and d:FindFirstChildOfClass("UIStroke")) then
+            local c = d:FindFirstChildOfClass("UICorner")
+            if not c then
+                c = Instance.new("UICorner")
+                c.Name = "HubCorner"
+                c.Parent = d
+            end
+            if c.Name == "HubCorner" then
+                c.CornerRadius = UDim.new(r, 0)
+            end
+        end
+    end
+end
+
 local function rebuildCursor()
     cursorBox:ClearAllChildren()
     shadowBox:ClearAllChildren()
@@ -631,10 +657,12 @@ local function rebuildCursor()
     cursorBox.Rotation = 0
     if state.current then
         state.current.build(cursorBox, state.color)
+        applyCorner(cursorBox)
         applyTransparency(cursorBox)
         cursorBox.Visible = true
         -- drop shadow = same cursor drawn in black behind it
         state.current.build(shadowBox, Color3.new(0, 0, 0))
+        applyCorner(shadowBox)
         for _, d in ipairs(shadowBox:GetDescendants()) do
             if d:IsA("ImageLabel") then d.ImageColor3 = Color3.new(0, 0, 0) end
             if d:IsA("UIStroke") then d.Color = Color3.new(0, 0, 0) end
@@ -843,6 +871,7 @@ local function saveSettings()
         trailLength  = state.trailLength, trailSize  = state.trailSize,
         shadow       = state.shadow,      rainbow    = state.rainbow,
         clickFx      = state.clickFx,
+        corner       = state.corner,
         transparency = state.transparency,
         spin         = state.spin,
         favorites    = (function()
@@ -864,6 +893,29 @@ local function deleteSettings()
             writefile(SAVE_FILE, HttpService:JSONEncode({ saveEnabled = false }))
         end
     end)
+end
+
+-- Favorites have their own file so they save even with SAVE SETTINGS off
+local FAV_FILE = "CursorHub_favorites.json"
+
+local function saveFavorites()
+    if not CAN_SAVE then return end
+    local list = {}
+    for n in pairs(state.favorites) do list[#list+1] = n end
+    pcall(function() writefile(FAV_FILE, HttpService:JSONEncode(list)) end)
+end
+
+local function loadFavorites()
+    if not CAN_SAVE then return end
+    local ok, list = pcall(function()
+        if not isfile(FAV_FILE) then return nil end
+        return HttpService:JSONDecode(readfile(FAV_FILE))
+    end)
+    if ok and type(list) == "table" then
+        for _, n in ipairs(list) do
+            if type(n) == "string" then state.favorites[n] = true end
+        end
+    end
 end
 
 local saveQueued = false
@@ -902,7 +954,7 @@ local function loadSettings()
     state.offsetY      = tonumber(data.offsetY) or 0
     state.rotation     = tonumber(data.rotation) or 0
     for _, k in ipairs({ "spinSpeed", "pulse", "pulseSpeed", "smoothing",
-                         "trailLength", "trailSize", "shadow", "rainbow" }) do
+                         "trailLength", "trailSize", "shadow", "rainbow", "corner" }) do
         if tonumber(data[k]) then state[k] = tonumber(data[k]) end
     end
     state.clickFx = data.clickFx == true
@@ -915,6 +967,7 @@ local function loadSettings()
 end
 
 loadSettings()
+loadFavorites()
 rebuildCursor()
 
 --------------------------------------------------------------------------------
@@ -1036,7 +1089,7 @@ local SLIDER_DEFAULTS = {
     ["OPACITY"] = 1, ["HUE"] = 0, ["SATURATION"] = 0, ["BRIGHTNESS"] = 1,
     ["SPIN SPEED"] = 180, ["PULSE AMOUNT"] = 0, ["PULSE SPEED"] = 2,
     ["FOLLOW SMOOTHING"] = 0, ["TRAIL LENGTH (s)"] = 0.35, ["TRAIL SIZE"] = 0.3,
-    ["SHADOW"] = 0, ["RAINBOW SPEED"] = 0,
+    ["SHADOW"] = 0, ["RAINBOW SPEED"] = 0, ["CORNER ROUNDNESS"] = 0,
 }
 
 local function makeSlider(parent, y, text, min, max, step, get, set, gradient)
@@ -1340,6 +1393,7 @@ local function addTile(i, def, parentGrid)
     star.Parent = tile
     star.MouseButton1Click:Connect(function()
         state.favorites[def.name] = (not state.favorites[def.name]) or nil
+        saveFavorites()
         rebuildFavorites()
         NeonCursors._onChange()
     end)
@@ -1646,8 +1700,13 @@ makeButton(P2, UDim2.new(0.5, 2, 0, 904), UDim2.new(0.5, -6, 0, 28), "RESET EFFE
     end)
 NeonCursors._clickBtn = clickBtn
 
-adjustSection(964, "─  SAVE SETTINGS")
-local saveBtn = makeButton(P2, UDim2.new(0, 0, 0, 982), UDim2.new(1, -4, 0, 30), "", COLORS.on,
+adjustSection(944, "─  SHAPE")
+makeSlider(P2, 962, "CORNER ROUNDNESS", 0, 0.5, 0.01,
+    function() return state.corner end,
+    function(v) state.corner = v; rebuildCursor(); NeonCursors._onChange() end)
+
+adjustSection(1004, "─  SAVE SETTINGS")
+local saveBtn = makeButton(P2, UDim2.new(0, 0, 0, 1022), UDim2.new(1, -4, 0, 30), "", COLORS.on,
     function()
         if not CAN_SAVE then return end
         state.saveEnabled = not state.saveEnabled
@@ -1658,14 +1717,14 @@ local saveBtn = makeButton(P2, UDim2.new(0, 0, 0, 982), UDim2.new(1, -4, 0, 30),
         end
         NeonCursors._onChange()
     end)
-local saveInfo = label(P2, "", 1018)
+local saveInfo = label(P2, "", 1058)
 saveInfo.TextWrapped = true
 saveInfo.Size = UDim2.new(1, -4, 0, 28)
 
 -- spacer so the scroll area reaches the bottom
 local spacer = Instance.new("Frame")
 spacer.BackgroundTransparency = 1
-spacer.Position = UDim2.new(0, 0, 0, 1046)
+spacer.Position = UDim2.new(0, 0, 0, 1086)
 spacer.Size = UDim2.new(0, 1, 0, 8)
 spacer.Parent = P2
 
@@ -1759,6 +1818,7 @@ NeonCursors._onChange = function()
     pvCursor.Rotation = state.rotation
     if state.current then
         state.current.build(pvCursor, state.color)
+        applyCorner(pvCursor)
         applyTransparency(pvCursor)
     end
 end
